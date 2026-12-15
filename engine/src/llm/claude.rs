@@ -269,10 +269,13 @@ impl LLMAdapter for ClaudeAdapter {
         temperature: f32,
         max_tokens: Option<u32>,
     ) -> Result<NormalizedResponse, LLMError> {
+        // temperature is rejected (400) on claude-opus-5-5; kept in the trait for other providers.
+        let _ = temperature;
         let mut payload = json!({
             "model": model,
             "max_tokens": max_tokens.unwrap_or(8192),
-            "temperature": temperature,
+            // Top-level auto-caching (prefix: tools -> system -> messages).
+            "cache_control": { "type": "ephemeral" },
             "messages": [{ "role": "user", "content": prompt }],
         });
 
@@ -304,11 +307,13 @@ impl LLMAdapter for ClaudeAdapter {
             .await
             .map_err(|e| LLMError::ParseError(e.to_string()))?;
 
-        let text = data
-            .pointer("/content/0/text")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
+        // Block 0 can be a thinking block; join every text block.
+        let content = data
+            .get("content")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let text = Self::extract_text(&content);
 
         let usage = data.get("usage").cloned().unwrap_or(json!({}));
         let tokens_input = usage
@@ -346,10 +351,13 @@ impl LLMAdapter for ClaudeAdapter {
     ) -> Result<NormalizedResponse, LLMError> {
         let (system, claude_messages) = Self::convert_messages(&messages);
 
+        // temperature is rejected (400) on claude-opus-5-5; kept in the trait for other providers.
+        let _ = temperature;
         let mut payload = json!({
             "model": model,
             "max_tokens": max_tokens.unwrap_or(8192),
-            "temperature": temperature,
+            // Top-level auto-caching (prefix: tools -> system -> messages).
+            "cache_control": { "type": "ephemeral" },
             "messages": claude_messages,
         });
 

@@ -477,7 +477,7 @@ fn compact_messages(messages: &mut Vec<Value>, max_tokens: u32) {
         if msg.get("role").and_then(|v| v.as_str()) == Some("tool") {
             if let Some(content) = msg.get("content").and_then(|v| v.as_str()) {
                 if content.len() > 500 {
-                    let truncated = format!("{}... (compacted)", &content[..200]);
+                    let truncated = format!("{}... (compacted)", &content[..content.floor_char_boundary(200)]);
                     msg.as_object_mut()
                         .map(|o| o.insert("content".to_string(), Value::String(truncated)));
                 }
@@ -636,6 +636,10 @@ async fn agentic_loop(
 
         // No tool calls -> we have the final response
         if response.tool_calls.is_empty() {
+            if response.response.trim().is_empty() {
+                // Empty end_turn: keep it out of history and surface it instead of reading as done.
+                return Err("empty reply from model (no text, no tool call)".to_string());
+            }
             return Ok((response.response, was_streamed));
         }
 
@@ -715,7 +719,7 @@ async fn agentic_loop(
             // Truncate large results
             let result_str = serde_json::to_string(&result).unwrap_or_default();
             let content = if result_str.len() > 30_000 {
-                format!("{}\n... (truncated)", &result_str[..30_000])
+                format!("{}\n... (truncated)", &result_str[..result_str.floor_char_boundary(30_000)])
             } else {
                 result_str
             };
@@ -815,7 +819,8 @@ fn handle_slash(
         }
         "/compact" => {
             let before = estimate_tokens(messages);
-            compact_messages(messages, 40_000);
+            // API default compaction trigger (150K); old value 40_000, not yet measured on claude-opus-5-5.
+            compact_messages(messages, 150_000);
             let after = estimate_tokens(messages);
             println!("{GREEN}Compacted: ~{before} -> ~{after} tokens{RESET}");
         }
@@ -1047,7 +1052,8 @@ pub async fn run_interactive_session(config: SessionConfig) {
         storage.append_user_message(&session_id, trimmed);
 
         // Compact if needed
-        compact_messages(&mut messages, 80_000);
+        // API default compaction trigger (150K); old value 80_000, not yet measured on claude-opus-5-5.
+        compact_messages(&mut messages, 150_000);
 
         // Run agentic loop
         match agentic_loop(
